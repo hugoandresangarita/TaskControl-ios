@@ -92,7 +92,7 @@ jobs:
           test -f Payload/TaskControl.app/TaskControl
           test -f Payload/TaskControl.app/index.html
           cmp index.html Payload/TaskControl.app/index.html
-          lipo -verify_arch arm64 Payload/TaskControl.app/TaskControl
+          xcrun lipo Payload/TaskControl.app/TaskControl -verify_arch arm64
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/TaskControl.app/Info.plist)" = 'com.hugoangarita.taskcontrol'
           plutil -lint Payload/TaskControl.app/Info.plist
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/TaskControl.app/Info.plist
