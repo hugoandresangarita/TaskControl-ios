@@ -19,27 +19,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 }
 
-// Serve the bundled application on the same local origin as the prior Capacitor app.
-final class LocalPage: NSObject, WKURLSchemeHandler {
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url,
-              url.host == "localhost", ["/", "/index.html"].contains(url.path),
-              let file = Bundle.main.url(forResource: "index", withExtension: "html"),
-              let bytes = try? Data(contentsOf: file) else {
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
-        }
-        urlSchemeTask.didReceive(URLResponse(url: url, mimeType: "text/html", expectedContentLength: bytes.count, textEncodingName: "utf-8"))
-        urlSchemeTask.didReceive(bytes)
-        urlSchemeTask.didFinish()
-    }
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
-}
-
 final class MainController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
     private var web: WKWebView!
     private let center = UNUserNotificationCenter.current()
-    private let localPage = LocalPage()
+    private let localFile = Bundle.main.url(forResource: "index", withExtension: "html")
     private let channel = "taskControlNotifications"
 
     override func viewDidLoad() {
@@ -47,7 +30,7 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
         view.backgroundColor = UIColor(red: 20/255, green: 43/255, blue: 45/255, alpha: 1)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.setURLSchemeHandler(localPage, forURLScheme: "capacitor")
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.userContentController.add(self, name: channel)
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -62,7 +45,11 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
             web.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ])
-        web.load(URLRequest(url: URL(string: "capacitor://localhost/index.html")!))
+        if let file = localFile {
+            web.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
+        } else {
+            showLoadError("No se encontró el archivo de TaskControl.")
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
@@ -73,7 +60,8 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
     }
 
     private func isLocal(_ url: URL?) -> Bool {
-        return url?.scheme == "capacitor" && url?.host == "localhost"
+        guard let url = url, url.isFileURL, let file = localFile else { return false }
+        return url.standardizedFileURL.path == file.standardizedFileURL.path
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -89,6 +77,16 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
             }
             decisionHandler(.cancel)
         }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let file = localFile { webView.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent()) }
+    }
+
+    private func showLoadError(_ text: String) {
+        let alert = UIAlertController(title: "TaskControl Pro", message: text, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Aceptar", style: .default))
+        DispatchQueue.main.async { [weak self] in self?.present(alert, animated: true) }
     }
 
     private func reply(_ id: String, result: [String: Any] = [:], error: String? = nil) {
@@ -115,7 +113,7 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == channel, message.frameInfo.isMainFrame,
-              isLocal(message.frameInfo.request.url), isLocal(web.url),
+              isLocal(web.url),
               let body = message.body as? [String: Any],
               let id = body["id"] as? String, id.count < 80,
               let method = body["method"] as? String else { return }
