@@ -1,21 +1,42 @@
 name: Crear IPA de TaskControl Pro
 on:
   workflow_dispatch:
+    inputs:
+      servidor:
+        description: Servidor de compilación (elige otro si GitHub no asigna uno)
+        type: choice
+        required: true
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-latest
   push:
     branches: [main]
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: ${{ inputs.servidor || 'macos-15-intel' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Verificar servidor y archivos
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          test -s App.swift
+          test -s AppIcon.png
+          test -s index.html
       - name: Preparar proyecto iOS
         shell: bash
         run: |
           set -euo pipefail
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           mkdir -p app/Assets.xcassets/AppIcon.appiconset
           cp App.swift index.html app/
           cp AppIcon.png app/Assets.xcassets/AppIcon.appiconset/AppIcon.png
@@ -31,7 +52,12 @@ jobs:
               type: application
               platform: iOS
               sources:
-                - path: app
+                - path: app/App.swift
+                  buildPhase: sources
+                - path: app/index.html
+                  buildPhase: resources
+                - path: app/Assets.xcassets
+                  buildPhase: resources
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.hugoangarita.taskcontrol
@@ -46,6 +72,8 @@ jobs:
                   INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
                   TARGETED_DEVICE_FAMILY: "1,2"
+                  ARCHS: arm64
+                  ONLY_ACTIVE_ARCH: NO
                   CODE_SIGNING_ALLOWED: NO
                   CODE_SIGNING_REQUIRED: NO
           EOF
@@ -55,7 +83,7 @@ jobs:
           set -euo pipefail
           xcodebuild -project TaskControl.xcodeproj -scheme TaskControl \
             -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+            -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Empaquetar IPA
         run: |
           set -euo pipefail
@@ -63,8 +91,13 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/TaskControl.app Payload/
           test -f Payload/TaskControl.app/TaskControl
           test -f Payload/TaskControl.app/index.html
+          cmp index.html Payload/TaskControl.app/index.html
+          lipo -verify_arch arm64 Payload/TaskControl.app/TaskControl
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/TaskControl.app/Info.plist)" = 'com.hugoangarita.taskcontrol'
+          plutil -lint Payload/TaskControl.app/Info.plist
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/TaskControl.app/Info.plist
           zip -qry TaskControl-Pro-v3.1.ipa Payload
+          unzip -t TaskControl-Pro-v3.1.ipa
       - name: Descargar IPA
         uses: actions/upload-artifact@v4
         with:
