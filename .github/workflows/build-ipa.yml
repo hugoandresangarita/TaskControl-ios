@@ -63,8 +63,8 @@ jobs:
                   PRODUCT_BUNDLE_IDENTIFIER: com.hugoangarita.taskcontrol
                   PRODUCT_NAME: TaskControl
                   SWIFT_VERSION: "5.0"
-                  MARKETING_VERSION: "3.1"
-                  CURRENT_PROJECT_VERSION: "311"
+                  MARKETING_VERSION: "3.1.1"
+                  CURRENT_PROJECT_VERSION: "312"
                   GENERATE_INFOPLIST_FILE: YES
                   INFOPLIST_KEY_CFBundleDisplayName: TaskControl Pro
                   INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -96,11 +96,11 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/TaskControl.app/Info.plist)" = 'com.hugoangarita.taskcontrol'
           plutil -lint Payload/TaskControl.app/Info.plist
           /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/TaskControl.app/Info.plist
-          zip -qry TaskControl-Pro-v3.1.ipa Payload
-          unzip -t TaskControl-Pro-v3.1.ipa
+          zip -qry TaskControl-Pro-v3.1.1.ipa Payload
+          unzip -t TaskControl-Pro-v3.1.1.ipa
       - name: Descargar IPA
         uses: actions/upload-artifact@v4
         with:
-          name: TaskControl-Pro-v3.1-iOS
-          path: TaskControl-Pro-v3.1.ipa
+          name: TaskControl-Pro-v3.1.1-iOS
+          path: TaskControl-Pro-v3.1.1.ipa
           if-no-files-found: error
