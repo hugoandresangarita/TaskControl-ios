@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import Network
 import UserNotifications
 
 @main
@@ -24,18 +25,32 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
     private let center = UNUserNotificationCenter.current()
     private let localFile = Bundle.main.url(forResource: "index", withExtension: "html")
     private let channel = "taskControlNotifications"
+    private let pathMonitor = NWPathMonitor()
+    private var networkAvailable: Bool? = nil
+
+    private func publishNetwork() {
+        guard let connected = networkAvailable, let web = web else { return }
+        let value = connected ? "true" : "false"
+        web.evaluateJavaScript("window.TC_NATIVE_NETWORK_ONLINE = \(value); if (window.onNativeNetworkChange) window.onNativeNetworkChange(\(value));", completionHandler: nil)
+    }
+    deinit { pathMonitor.cancel(); NotificationCenter.default.removeObserver(self) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 20/255, green: 43/255, blue: 45/255, alpha: 1)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.ignoresViewportScaleLimits = false
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.userContentController.add(self, name: channel)
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.translatesAutoresizingMaskIntoConstraints = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.minimumZoomScale = 1
+        web.scrollView.maximumZoomScale = 1
+        web.scrollView.pinchGestureRecognizer?.isEnabled = false
+        web.scrollView.bouncesZoom = false
         web.isOpaque = false
         web.backgroundColor = view.backgroundColor
         view.addSubview(web)
@@ -50,12 +65,21 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
         } else {
             showLoadError("No se encontró el archivo de TaskControl.")
         }
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let connected = path.status == .satisfied
+            DispatchQueue.main.async {
+                self?.networkAvailable = connected
+                self?.publishNetwork()
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "taskcontrol.network"))
         NotificationCenter.default.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     @objc private func becameActive() {
+        publishNetwork()
         web?.evaluateJavaScript("window.dispatchEvent(new Event('focus'))", completionHandler: nil)
     }
 
@@ -79,6 +103,13 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
         }
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        publishNetwork()
+        webView.scrollView.minimumZoomScale = 1
+        webView.scrollView.maximumZoomScale = 1
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if let file = localFile { webView.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent()) }
     }
@@ -97,6 +128,42 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
         DispatchQueue.main.async { [weak self] in
             self?.web.evaluateJavaScript("window.__tcNativeReply && window.__tcNativeReply(\(json))", completionHandler: nil)
         }
+    }
+
+    private func cacheURL() throws -> URL {
+        let fm = FileManager.default
+        let folder = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return folder.appendingPathComponent("TaskControlWorkspace-v1.json")
+    }
+
+    private func workspaceCache(_ method: String, _ id: String, _ options: [String: Any]) {
+        do {
+            let file = try cacheURL()
+            switch method {
+            case "cacheRead":
+                guard FileManager.default.fileExists(atPath: file.path) else { reply(id); return }
+                let data = try Data(contentsOf: file)
+                guard data.count <= 50 * 1024 * 1024, let snapshot = String(data: data, encoding: .utf8) else {
+                    reply(id, error: "Copia local inválida."); return
+                }
+                reply(id, result: ["snapshot": snapshot])
+            case "cacheWrite":
+                guard let snapshot = options["snapshot"] as? String,
+                      let data = snapshot.data(using: .utf8), data.count <= 50 * 1024 * 1024 else {
+                    reply(id, error: "Copia local demasiado grande."); return
+                }
+                try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                var excluded = URLResourceValues()
+                excluded.isExcludedFromBackup = true
+                var mutableFile = file
+                try mutableFile.setResourceValues(excluded)
+                reply(id)
+            case "cacheClear":
+                if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+                reply(id)
+            default: reply(id, error: "Operación no disponible.")
+            }
+        } catch { reply(id, error: "No se pudo acceder a la copia local.") }
     }
 
     private func permission(_ id: String) {
@@ -119,6 +186,7 @@ final class MainController: UIViewController, WKNavigationDelegate, WKScriptMess
               let method = body["method"] as? String else { return }
         let options = body["options"] as? [String: Any] ?? [:]
         switch method {
+        case "cacheRead", "cacheWrite", "cacheClear": workspaceCache(method, id, options)
         case "checkPermissions": permission(id)
         case "requestPermissions":
             center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] _, error in
